@@ -242,3 +242,311 @@ Maven Wrapper 正在下载 Maven 和依赖，属正常，耐心等待（取决�
 - 修改 JWT 密钥（`application.yml` 中 `jwt.secret`）
 - 为 Redis 设置访问密码
 
+---
+
+## 八、实时体征流处理与大数据分析
+
+系统已在原有 Spring Boot 业务能力上实现四阶段渐进式实时数据架构。基础模式继续使用 MySQL + Redis；需要大吞吐实时处理和历史分析时，开启 Kafka、Flink 与 ClickHouse。
+
+### 8.1 总体架构
+
+```mermaid
+flowchart LR
+  D[设备或模拟体征数据] --> A[Spring Boot 数据接入]
+  A --> M[(MySQL 业务库)]
+  A --> R[(Redis 最新状态与实时窗口)]
+  R --> S[定时规则判断]
+  S --> W[HealthWarning 健康预警]
+  W --> P[Redis Pub/Sub]
+  P --> E[医生端 SSE 推送]
+  A -. 可选 .-> K[(Kafka medical.vitals)]
+  K --> C[Spring Kafka 消费者]
+  C --> I[(MySQL vital_event_inbox)]
+  K --> F[Flink 1.19 实时作业]
+  F --> M
+  F --> R
+  F --> H[(ClickHouse 分析库)]
+  H --> X[分析 REST API]
+```
+
+| 组件 | 职责 |
+|---|---|
+| MySQL | 事务性业务数据、`vital_sign_data`、`health_warning`、Kafka 幂等消费台账 |
+| Redis | 最新体征、短期窗口、预警冷却状态与 Pub/Sub 推送 |
+| Kafka | 解耦数据接入、持久化和实时计算的体征事件流 |
+| Flink | 基于事件时间、水位线和滑动窗口的实时规则计算 |
+| ClickHouse | 体征与预警历史明细、小时级聚合和分析查询 |
+
+### 8.2 第一阶段：Spring Boot + Redis 模拟 Flink 能力
+
+```text
+设备/API 上传体征
+ -> MySQL vital_sign_data
+ -> Redis Sorted Set 滑动窗口
+ -> 每 10 秒扫描活跃窗口
+ -> 最近 10 分钟内异常样本数 >= 3
+ -> 创建 HealthWarning
+ -> Redis Pub/Sub：medical:warning:realtime
+ -> /api/warnings/stream（SSE）推送给医生端
+```
+
+核心实现：
+
+- `src/main/java/com/medical/realtime/RealtimeVitalWindowService.java`
+- `src/main/java/com/medical/realtime/RealtimeVitalWindowScheduler.java`
+- `src/main/java/com/medical/realtime/RealtimeVitalWindowSnapshot.java`
+- `src/main/java/com/medical/realtime/RealtimeVitalProperties.java`
+- `src/main/java/com/medical/service/impl/VitalSignServiceImpl.java`
+
+| 环境变量 | 默认值 | 说明 |
+|---|---:|---|
+| `REALTIME_VITAL_ENABLED` | `true` | 第一阶段实时规则开关 |
+| `REALTIME_VITAL_WINDOW_SECONDS` | `600` | 滑动窗口长度，默认 10 分钟 |
+| `REALTIME_VITAL_MIN_ABNORMAL_SAMPLES` | `3` | 触发预警所需的最少异常样本数 |
+| `REALTIME_VITAL_WARNING_COOLDOWN_SECONDS` | `1800` | 同一老人和体征类型的预警冷却时间，默认 30 分钟 |
+| `REALTIME_VITAL_STATE_TTL_SECONDS` | `1800` | Redis 状态过期时间 |
+| `REALTIME_VITAL_EVALUATION_INTERVAL_MS` | `10000` | 规则扫描间隔，默认 10 秒 |
+
+实时状态接口：
+
+```text
+GET /api/vitals/realtime/{elderId}
+GET /api/vitals/realtime/status
+GET /api/warnings/stream?token=<JWT>&tokenId=<session-id>
+```
+
+> 浏览器端预警通道使用 SSE `EventSource`，当前不是 WebSocket 端点。
+
+### 8.3 第二阶段：Spring Boot + Kafka 事件流
+
+MySQL 事务提交后，`VitalSignKafkaPublisher` 将统一的 `VitalSignEvent` JSON 事件发布到 `medical.vitals`。`VitalSignKafkaConsumer` 消费该事件，并用 `INSERT IGNORE` 写入 `vital_event_inbox` 幂等台账，不会重复插入业务体征数据。
+
+核心目录：
+
+```text
+src/main/java/com/medical/streaming/
+|-- model/VitalSignEvent.java               统一体征事件模型
+|-- event/VitalSignPersistedEvent.java      事务提交事件
+|-- kafka/KafkaStreamingConfiguration.java  Kafka 配置
+|-- kafka/KafkaStreamingProperties.java     Kafka 参数
+|-- kafka/VitalSignKafkaPublisher.java      事件发布
+|-- kafka/VitalSignKafkaConsumer.java       事件消费与幂等台账
+```
+
+默认关闭 Kafka，避免影响原有本地启动：
+
+```yaml
+streaming:
+  kafka:
+    enabled: false
+    bootstrap-servers: localhost:9092
+    vital-topic: medical.vitals
+    group-id: medical-vital-persistence
+```
+
+PowerShell 开启方式：
+
+```powershell
+$env:STREAMING_KAFKA_ENABLED = "true"
+$env:KAFKA_BOOTSTRAP_SERVERS = "localhost:29092"
+$env:KAFKA_VITAL_TOPIC = "medical.vitals"
+$env:KAFKA_VITAL_GROUP = "medical-vital-persistence"
+```
+
+Docker Compose 容器内使用 `kafka:9092`，宿主机一般使用 `localhost:29092`。
+
+### 8.4 第三阶段：Kafka + Flink 实时规则计算
+
+独立 Flink 作业位于 `streaming/flink-vital-job`，处理链路如下：
+
+```text
+Kafka medical.vitals
+ -> JSON 解析与校验
+ -> 事件时间与 30 秒乱序水位线
+ -> 按 elderId + dataType 分组
+ -> 10 分钟窗口、1 分钟滑动步长
+ -> 异常样本数 >= 3
+ -> keyed cooldown 状态去重
+ -> MySQL health_warning
+ -> Redis 最新体征 / 预警状态
+ -> ClickHouse 历史明细
+```
+
+构建作业：
+
+```powershell
+cd streaming/flink-vital-job
+mvn -q -DskipTests package
+```
+
+构建产物：`streaming/flink-vital-job/target/flink-vital-job-1.0.0.jar`。
+
+启动流式服务后提交作业：
+
+```powershell
+docker cp .\streaming\flink-vital-job\target\flink-vital-job-1.0.0.jar medical-flink-jobmanager:/opt/flink/lib/flink-vital-job.jar
+docker compose --profile streaming restart flink-jobmanager flink-taskmanager
+docker exec medical-flink-jobmanager flink run -d `
+  -c com.medical.flink.VitalSignFlinkJob `
+  /opt/flink/lib/flink-vital-job.jar `
+  --kafka-bootstrap kafka:9092 --kafka-topic medical.vitals `
+  --kafka-group medical-flink-vital-rules `
+  --redis-host redis --redis-port 6379 `
+  --clickhouse-url http://clickhouse:8123 --clickhouse-database medical_analytics `
+  --mysql-host mysql --mysql-port 3306 --mysql-database medical_doctor `
+  --mysql-user root --mysql-password 123456 `
+  --checkpoint-dir file:///opt/flink/checkpoints `
+  --min-abnormal-samples 3 --window-minutes 10 --slide-minutes 1
+```
+
+Flink 控制台地址：`http://localhost:8081`。MySQL Sink 使用 `health_warning.source_event_key` 保证幂等写入。
+
+### 8.5 第四阶段：MySQL + Redis + ClickHouse 分层分析
+
+ClickHouse 初始化脚本：`streaming/clickhouse/init/001_vital_analytics.sql`。
+
+它会在 `medical_analytics` 库中创建：
+
+- `vital_sign_event`：体征历史明细表；
+- `vital_sign_hourly_summary`：小时级体征聚合表；
+- `flink_warning_event`：Flink 预警明细表；
+- `warning_hourly_summary`：小时级预警聚合表；
+- 明细表对应的物化视图。
+
+Spring Boot 通过 ClickHouse HTTP 接口查询，不新增第二个 JDBC 数据源：
+
+```yaml
+analytics:
+  clickhouse:
+    enabled: false
+    base-url: http://localhost:8123
+    database: medical_analytics
+    username: default
+    password: ""
+```
+
+分析接口：
+
+```text
+GET /api/analytics/status
+GET /api/analytics/vitals/trend?elderId=1&dataType=3&from=2026-08-01 00:00:00&to=2026-08-09 23:59:59
+GET /api/analytics/warnings/summary?from=2026-08-01 00:00:00&to=2026-08-09 23:59:59
+GET /api/analytics/elder/1/profile
+GET /api/analytics/overview
+```
+
+### 8.6 完整流式模式启动
+
+基础模式仍可直接使用：
+
+```bash
+docker compose up -d --build
+```
+
+完整流式模式会额外启动 Kafka、ClickHouse、Flink JobManager 和 Flink TaskManager：
+
+```powershell
+$env:STREAMING_KAFKA_ENABLED = "true"
+$env:ANALYTICS_CLICKHOUSE_ENABLED = "true"
+$env:KAFKA_BOOTSTRAP_SERVERS = "kafka:9092"
+$env:CLICKHOUSE_URL = "http://clickhouse:8123"
+docker compose --profile streaming up -d --build
+```
+
+常用命令：
+
+```bash
+docker compose --profile streaming ps
+docker compose logs -f app
+docker compose logs -f kafka
+docker compose logs -f flink-jobmanager
+docker compose --profile streaming down
+```
+
+> `docker compose --profile streaming down -v` 会删除 MySQL、Kafka、ClickHouse 和 Flink checkpoint 数据卷，请谨慎使用。
+
+### 8.7 数据库迁移与验证
+
+- `src/main/resources/db/schema.sql`：MySQL 初始化结构，包含 `vital_event_inbox` 与 `health_warning.source_event_key`。
+- `sql/m4_realtime_vital_window.sql`：已有数据库的 Redis 实时窗口相关迁移脚本。
+- `sql/m5_flink_warning_source_key.sql`：Flink 预警幂等字段迁移脚本；执行前请先备份数据库。
+- `streaming/clickhouse/init/001_vital_analytics.sql`：ClickHouse 表、聚合表和物化视图。
+
+验证命令：
+
+```powershell
+mvn -q -DskipTests compile
+mvn -q test
+cd streaming/flink-vital-job
+mvn -q -DskipTests package
+docker compose config
+```
+
+最小端到端验证：启动 `streaming` profile，提交 Flink JAR，上传或模拟异常体征数据，然后检查 Kafka、Flink UI、Redis、MySQL `health_warning`、ClickHouse 分析结果和预警 SSE 流。
+
+> 同一批体征事件只能选择一个预警规则执行者。若 Spring 的第一阶段和 Flink 同时处理同一事件，可能生成重复预警。Flink 当前直写 MySQL 预警，不会自动创建 Spring `WarningService` 的时间线记录和 SSE 推送日志；生产环境建议将 Flink 预警写入专用 Kafka 主题，再由 Spring 预警消费者统一审计和推送。
+
+---
+
+## 九、AI 助手功能
+
+系统内置 Kimi AI 助手，面向医生、护士和管理员提供健康数据查询、预警分析和受控业务操作辅助。AI 助手不能任意访问网络或执行任意 URL，只能使用白名单内的站内 API 工具。
+
+### 9.1 功能特性
+
+- 支持普通对话和 SSE 流式对话。
+- 支持老人、体征、预警、护理、随访和健康报告等业务数据查询。
+- 写操作会先创建待确认操作，必须由当前用户明确确认后才会执行。
+- Redis 保存按会话 ID 管理的对话记忆，并设置 TTL。
+- 继承当前用户 JWT 和 `tokenId`，按角色与路由白名单鉴权。
+- 工具调用写入审计记录，便于追溯 AI 产生的业务行为。
+
+### 9.2 AI 助手接口
+
+```text
+GET    /api/assistant/status                   查询 AI 配置和模型状态
+POST   /api/assistant/chat                     同步对话
+POST   /api/assistant/chat/stream              SSE 流式对话
+POST   /api/assistant/actions/{token}/confirm  确认待执行操作
+DELETE /api/assistant/actions/{token}          取消待执行操作
+```
+
+### 9.3 Kimi 配置
+
+```yaml
+assistant:
+  kimi:
+    api-key: KIMI_API_KEY
+    base-url: https://api.kimi.com/coding/v1
+    model: kimi-for-coding
+    connect-timeout: 10s
+    read-timeout: 60s
+```
+
+开发环境设置 `KIMI_API_KEY` 后即可调用实际模型。可通过 `/api/assistant/status` 检查模型是否已经配置。生产环境请使用环境变量或密钥管理服务，不要将真实密钥提交到仓库。
+
+### 9.4 AI 安全执行流程
+
+```text
+用户提问
+ -> AI 分析意图并选择受控工具
+ -> 查询操作：直接返回结果
+ -> 写操作：创建待确认 token
+ -> 用户明确确认
+ -> 继承用户 JWT 执行白名单 API
+ -> 写入操作审计记录
+```
+
+受控写操作包括 AI 健康报告、随访计划、预警处理、护理记录、转诊状态和站内消息。路由白名单由 `AssistantInternalApiInvoker` 维护，禁止 AI 随意请求任意地址。
+
+AI 助手代码位于：
+
+```text
+src/main/java/com/medical/assistant/
+|-- agent/                         AI Agent 编排
+|-- config/                        Kimi 与助手配置
+|-- controller/AssistantController.java
+|-- dto/                           请求和响应对象
+|-- service/                       对话、记忆和操作确认服务
+|-- tool/                          站内 API 工具与权限白名单
+```

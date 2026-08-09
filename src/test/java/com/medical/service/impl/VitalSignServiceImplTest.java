@@ -6,9 +6,11 @@ import com.medical.entity.VitalSignData;
 import com.medical.entity.WearableDevice;
 import com.medical.mapper.VitalSignDataMapper;
 import com.medical.mapper.WearableDeviceMapper;
+import com.medical.realtime.RealtimeVitalWindowService;
 import com.medical.service.ElderReferenceService;
 import com.medical.service.WarningRuleService;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -180,6 +182,8 @@ class VitalSignServiceImplTest {
         ReflectionTestUtils.setField(service, "vitalSignDataMapper", dataMapper);
         ReflectionTestUtils.setField(service, "warningRuleService", warningRuleService);
         ReflectionTestUtils.setField(service, "elderReferenceService", elderReferenceService);
+        ReflectionTestUtils.setField(service, "realtimeVitalWindowService", mock(RealtimeVitalWindowService.class));
+        ReflectionTestUtils.setField(service, "applicationEventPublisher", mock(ApplicationEventPublisher.class));
         return service;
     }
 
