@@ -2,7 +2,7 @@
 
 > Spring Boot + React 19 + Vite + TailwindCSS / shadcn-ui + Recharts 的老年健康管理平台。
 
-面向社区医生 / 护士的老年健康管理平台。后端 Spring Boot 2.7，前端 React 19 + TypeScript + Vite 单页应用，采用「墨青 · 临床守护」深色视觉主题，签名元素为生命体征 ECG 律动。
+面向社区医生 / 护士的老年健康管理平台。后端 Spring Boot 2.7，前端 React 19 + TypeScript + Vite 单页应用，采用「墨青 · 临床守护」浅色视觉主题（青绿色主色、天蓝点缀，支持深色模式切换），签名元素为生命体征 ECG 律动。
 
 ---
 
