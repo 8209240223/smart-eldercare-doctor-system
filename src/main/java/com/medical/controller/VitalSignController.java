@@ -5,6 +5,7 @@ import com.medical.common.annotation.OperationLog;
 import com.medical.common.result.R;
 import com.medical.entity.VitalSignData;
 import com.medical.entity.WearableDevice;
+import com.medical.realtime.RealtimeVitalWindowService;
 import com.medical.service.VitalSignService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +23,9 @@ public class VitalSignController {
 
     @Autowired
     private VitalSignService vitalSignService;
+
+    @Autowired
+    private RealtimeVitalWindowService realtimeVitalWindowService;
 
     // ========== 设备管理 ==========
 
@@ -70,6 +74,19 @@ public class VitalSignController {
         return R.ok(vitalSignService.getLatestVitals(elderId));
     }
 
+    // ========== 实时计算监控 ==========
+
+    /** 查询某位老人的当前滑动窗口快照。 */
+    @GetMapping("/realtime/{elderId}")
+    public R<?> realtimeSnapshot(@PathVariable Long elderId) {
+        return R.ok(realtimeVitalWindowService.snapshots(elderId));
+    }
+
+    /** 查询实时计算引擎状态和当前窗口参数。 */
+    @GetMapping("/realtime/status")
+    public R<?> realtimeStatus() {
+        return R.ok(realtimeVitalWindowService.engineStatus());
+    }
     // ========== 模拟数据 ==========
 
     @RequireRole({1})

@@ -58,4 +58,10 @@ public interface WarningService {
      * @return 创建的预警ID，若无触发则返回null
      */
     Long autoDetectAndCreate(Long elderId, Integer dataType, String dataValue);
+    /**
+     * 创建滑动窗口连续异常预警，并对同一老人同一指标的待处理预警去重。
+     */
+    Long createRealtimeWindowWarning(Long elderId, Integer warningType, Integer warningLevel,
+                                     String title, String content, String warningValue,
+                                     String thresholdValue);
 }

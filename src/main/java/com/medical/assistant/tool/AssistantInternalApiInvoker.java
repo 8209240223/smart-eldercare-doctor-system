@@ -38,6 +38,7 @@ public class AssistantInternalApiInvoker {
             new RoutePolicy("/api/auth/info", ALL_ROLES),
             new RoutePolicy("/api/nurse", ALL_ROLES),
             new RoutePolicy("/api/ai", ALL_ROLES),
+            new RoutePolicy("/api/analytics", ALL_ROLES),
             new RoutePolicy("/api/assessments", ALL_ROLES),
             new RoutePolicy("/api/care-workflows", ALL_ROLES),
             new RoutePolicy("/api/dashboard", ALL_ROLES),

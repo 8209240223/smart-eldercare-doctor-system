@@ -1,4 +1,4 @@
--- ============================================
+﻿-- ============================================
 -- 智慧医养大数据公共服务平台医生服务系统 MySQL 建表脚本
 -- ============================================
 
@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS health_warning (
     warning_content VARCHAR(1000) DEFAULT NULL COMMENT '预警内容',
     warning_value VARCHAR(100) DEFAULT NULL COMMENT '触发值',
     threshold_value VARCHAR(100) DEFAULT NULL COMMENT '阈值',
+    source_event_key VARCHAR(160) DEFAULT NULL COMMENT 'Flink idempotency key',
     status TINYINT DEFAULT 0 COMMENT '状态:0待处理 1处理中 2已处理 3已忽略',
     handle_result VARCHAR(500) DEFAULT NULL COMMENT '处理结果',
     handle_time DATETIME DEFAULT NULL COMMENT '处理时间',
@@ -166,7 +167,8 @@ CREATE TABLE IF NOT EXISTS health_warning (
     KEY idx_doctor_id (doctor_id),
     KEY idx_status (status),
     KEY idx_warning_level (warning_level),
-    KEY idx_create_time (create_time)
+    KEY idx_create_time (create_time),
+    UNIQUE KEY uk_source_event_key (source_event_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='健康预警表';
 
 -- 随访计划表
@@ -504,6 +506,7 @@ CREATE TABLE IF NOT EXISTS vital_sign_data (
     KEY idx_elder_id (elder_id),
     KEY idx_data_type (data_type),
     KEY idx_measure_time (measure_time),
+    KEY idx_elder_type_measure (elder_id, data_type, measure_time),
     KEY idx_device_id (device_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备体征数据表';
 
@@ -901,3 +904,25 @@ INSERT IGNORE INTO risk_rule_config (rule_code, rule_name, score, condition_expr
 ('FOLLOWUP_OVERDUE', '随访逾期超过7天', 20, 'followupOverdueDays >= 7', 1, '随访逾期风险加分'),
 ('NURSING_ABNORMAL', '近30天护理异常>=2', 10, 'nursingAbnormalCount >= 2', 1, '护理异常风险加分'),
 ('VITAL_SIGN_ABNORMAL', '近30天体征异常>=3', 15, 'vitalSignAbnormalCount >= 3', 1, '体征异常趋势风险加分');
+
+
+
+-- Stage 2 Kafka consumer idempotency ledger. The primary vital_sign_data table remains the business source of truth.
+CREATE TABLE IF NOT EXISTS vital_event_inbox (
+    event_id VARCHAR(64) NOT NULL COMMENT 'Kafka event UUID',
+    data_id BIGINT DEFAULT NULL COMMENT 'Business vital_sign_data ID',
+    elder_id BIGINT NOT NULL,
+    device_id BIGINT DEFAULT NULL,
+    data_type TINYINT DEFAULT NULL,
+    data_value DECIMAL(10,2) DEFAULT NULL,
+    unit VARCHAR(20) DEFAULT NULL,
+    measure_time DATETIME DEFAULT NULL,
+    is_abnormal TINYINT DEFAULT 0,
+    source VARCHAR(32) NOT NULL DEFAULT 'spring-boot',
+    event_time DATETIME NOT NULL,
+    consumed_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (event_id),
+    KEY idx_vital_event_elder_time (elder_id, measure_time),
+    KEY idx_vital_event_data_id (data_id),
+    KEY idx_vital_event_consumed_time (consumed_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Kafka vital event idempotency ledger';

@@ -9,6 +9,9 @@ import com.medical.common.exception.BusinessException;
 import com.medical.service.ElderReferenceService;
 import com.medical.service.VitalSignService;
 import com.medical.service.WarningRuleService;
+import com.medical.realtime.RealtimeVitalWindowService;
+import com.medical.streaming.event.VitalSignPersistedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -33,6 +36,12 @@ public class VitalSignServiceImpl implements VitalSignService {
 
     @Autowired
     private ElderReferenceService elderReferenceService;
+
+    @Autowired
+    private RealtimeVitalWindowService realtimeVitalWindowService;
+
+    @Autowired
+    private ApplicationEventPublisher applicationEventPublisher;
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.SERIALIZABLE)
@@ -182,6 +191,8 @@ public class VitalSignServiceImpl implements VitalSignService {
             data.setIsAbnormal(null);
             data.setUnit(unitForDataType(data.getDataType()));
             vitalSignDataMapper.insert(data);
+            realtimeVitalWindowService.process(data);
+            publishVitalEvent(data, "spring-boot");
 
             // 构建体征数据Map供规则引擎评估
             String metricCode = getMetricCode(data.getDataType());
@@ -348,6 +359,8 @@ public class VitalSignServiceImpl implements VitalSignService {
         }
 
         vitalSignDataMapper.insert(data);
+        realtimeVitalWindowService.process(data);
+        publishVitalEvent(data, "mock");
 
         // 构建体征Map供规则引擎评估
         Map<String, BigDecimal> vitalMap = new HashMap<>();
@@ -367,6 +380,12 @@ public class VitalSignServiceImpl implements VitalSignService {
         data.setIsAbnormal(abnormalThreshold > 0 && value.doubleValue() > abnormalThreshold ? 1 : 0);
         data.setCreateTime(measureTime);
         vitalSignDataMapper.insert(data);
+        realtimeVitalWindowService.process(data);
+        publishVitalEvent(data, "mock");
+    }
+
+    private void publishVitalEvent(VitalSignData data, String source) {
+        applicationEventPublisher.publishEvent(new VitalSignPersistedEvent(data, source));
     }
 
     private BigDecimal randomValue(ThreadLocalRandom random, int min, int max) {

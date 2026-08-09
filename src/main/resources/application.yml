@@ -80,7 +80,41 @@ mybatis-plus:
       logic-delete-value: 1
       logic-not-delete-value: 0
 
+
+# 实时体征计算
+# 默认使用 Redis Sorted Set 滑动窗口，可在不引入 Kafka/Flink 的情况下运行；
+# 后续接入 Flink 时保持相同窗口和阈值契约。
+realtime:
+  vitals:
+    enabled: ${REALTIME_VITAL_ENABLED:true}
+    window-seconds: ${REALTIME_VITAL_WINDOW_SECONDS:600}
+    min-abnormal-samples: ${REALTIME_VITAL_MIN_ABNORMAL_SAMPLES:3}
+    warning-cooldown-seconds: ${REALTIME_VITAL_WARNING_COOLDOWN_SECONDS:1800}
+    state-ttl-seconds: ${REALTIME_VITAL_STATE_TTL_SECONDS:1800}
+    evaluation-interval-ms: ${REALTIME_VITAL_EVALUATION_INTERVAL_MS:10000}
 # JWT配置
+
+# Stage 2 Kafka event stream. Disabled by default so local MySQL + Redis development keeps working.
+streaming:
+  kafka:
+    enabled: ${STREAMING_KAFKA_ENABLED:false}
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    vital-topic: ${KAFKA_VITAL_TOPIC:medical.vitals}
+    group-id: ${KAFKA_VITAL_GROUP:medical-vital-persistence}
+    concurrency: ${KAFKA_VITAL_CONCURRENCY:1}
+
+
+# Stage 4 analytics store. HTTP access avoids adding a second JDBC data source to the business application.
+analytics:
+  clickhouse:
+    enabled: ${ANALYTICS_CLICKHOUSE_ENABLED:false}
+    base-url: ${CLICKHOUSE_URL:http://localhost:8123}
+    database: ${CLICKHOUSE_DATABASE:medical_analytics}
+    username: ${CLICKHOUSE_USER:default}
+    password: ${CLICKHOUSE_PASSWORD:}
+    connect-timeout-ms: ${CLICKHOUSE_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${CLICKHOUSE_READ_TIMEOUT_MS:10000}
+
 jwt:
   secret: MedicalDoctorServiceSecretKey2024!@#$%
   expiration: 7200

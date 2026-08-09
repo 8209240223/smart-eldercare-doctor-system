@@ -217,6 +217,37 @@ public class WarningServiceImpl implements WarningService {
 
     @Override
     @Transactional
+    public Long createRealtimeWindowWarning(Long elderId, Integer warningType, Integer warningLevel,
+                                             String title, String content, String warningValue,
+                                             String thresholdValue) {
+        if (elderId == null || warningType == null) {
+            throw new BusinessException(400, "实时预警参数不完整");
+        }
+        elderReferenceService.requireActive(elderId);
+        long pending = healthWarningMapper.selectCount(
+                new LambdaQueryWrapper<HealthWarning>()
+                        .eq(HealthWarning::getElderId, elderId)
+                        .eq(HealthWarning::getWarningType, warningType)
+                        .eq(HealthWarning::getStatus, 0));
+        if (pending > 0) {
+            log.info("跳过重复的实时窗口预警: elderId={}, warningType={}", elderId, warningType);
+            return null;
+        }
+        HealthWarning warning = new HealthWarning();
+        warning.setElderId(elderId);
+        warning.setWarningType(warningType);
+        warning.setWarningLevel(warningLevel == null ? 1 : warningLevel);
+        warning.setWarningTitle(title);
+        warning.setWarningContent(content);
+        warning.setWarningValue(warningValue);
+        warning.setThresholdValue(thresholdValue);
+        LocalDateTime now = LocalDateTime.now();
+        warning.setCreateTime(now);
+        warning.setUpdateTime(now);
+        return create(warning);
+    }
+    @Override
+    @Transactional
     public void markAsRead(Long id, Long doctorId) {
         HealthWarning warning = healthWarningMapper.selectById(id);
         if (warning == null) {

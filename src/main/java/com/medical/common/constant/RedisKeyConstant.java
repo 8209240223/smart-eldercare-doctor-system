@@ -121,4 +121,25 @@ public interface RedisKeyConstant {
     static String buildElderDetailKey(Long elderId) {
         return ELDER_DETAIL_KEY + elderId;
     }
+    // ==================== 实时体征窗口相关 ====================
+    /** 老人和体征类型对应的 Redis 滑动窗口前缀 */
+    String REALTIME_VITAL_WINDOW_KEY = PREFIX + SEP + "realtime" + SEP + "vital" + SEP + "window" + SEP;
+    /** 当前活跃窗口集合 */
+    String REALTIME_VITAL_ACTIVE_WINDOWS_KEY = PREFIX + SEP + "realtime" + SEP + "vital" + SEP + "active-windows";
+    /** 实时预警去重冷却 Key 前缀 */
+    String REALTIME_VITAL_COOLDOWN_KEY = PREFIX + SEP + "realtime" + SEP + "vital" + SEP + "cooldown" + SEP;
+
+    /**
+     * 拼接老人某项体征的实时滑动窗口 Key。
+     */
+    static String buildRealtimeVitalWindowKey(Long elderId, Integer dataType) {
+        return REALTIME_VITAL_WINDOW_KEY + elderId + SEP + dataType;
+    }
+
+    /**
+     * 拼接老人某项体征的实时预警冷却 Key。
+     */
+    static String buildRealtimeVitalCooldownKey(Long elderId, Integer dataType) {
+        return REALTIME_VITAL_COOLDOWN_KEY + elderId + SEP + dataType;
+    }
 }
