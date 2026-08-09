@@ -1,24 +1,64 @@
 # 智慧医养大数据公共服务平台 · 医生服务系统
 
-> SpringBoot + React + Element Plus + ECharts 的老年健康管理平台。
+> Spring Boot + React 19 + Vite + TailwindCSS / shadcn-ui + Recharts 的老年健康管理平台。
 
-面向社区医生 / 护士的老年健康管理平台。后端 Spring Boot，前端 Vue 3 + Element Plus + ECharts 单页应用，采用「墨青 · 临床守护」深色视觉主题，签名元素为生命体征 ECG 律动。
+面向社区医生 / 护士的老年健康管理平台。后端 Spring Boot 2.7，前端 React 19 + TypeScript + Vite 单页应用，采用「墨青 · 临床守护」深色视觉主题，签名元素为生命体征 ECG 律动。
 
 ---
 
 ## 一、技术栈
 
+### 后端
+
 | 层 | 技术 | 版本 |
 |----|------|------|
+| 运行环境 | JDK | 17+（推荐 17 / 21） |
 | 后端框架 | Spring Boot | 2.7.18 |
 | ORM | MyBatis-Plus | 3.5.4 |
 | 连接池 | Druid | 1.2.20 |
-| 认证 | JWT (jjwt) | 0.9.1 |
-| API 文档 | Knife4j | 3.0.3 |
-| 前端 | Vue 3 · Element Plus · ECharts · Axios | CDN 引入，无需构建 |
 | 数据库 | MySQL | 5.7+ / 8.0+ |
-| 缓存 | Redis | Windows 版已内置 |
-| 构建 | Maven | 已内置 Wrapper，免安装 |
+| 缓存 | Redis（Spring Data Redis） | 7.x / 8.x，Windows 版已内置 |
+| 认证 | JWT（jjwt） | 0.9.1 |
+| 工具库 | Hutool | 5.8.22 |
+| 数据导出 | EasyExcel | 3.3.2 |
+| API 文档 | Knife4j | 3.0.3 |
+| AI 助手 | LangChain4j + Kimi | 1.17.2 |
+| 消息（可选） | Spring Kafka | 由 Spring Boot 管理，默认关闭 |
+| 邮件（可选） | Spring Boot Starter Mail | 由 Spring Boot 管理，默认关闭 |
+
+### 前端（`frontend/`）
+
+| 层 | 技术 | 版本 |
+|----|------|------|
+| 框架 | React | 19 |
+| 语言 | TypeScript | ~6.0 |
+| 构建工具 | Vite | 8 |
+| 样式 | TailwindCSS + shadcn/ui（Radix UI） | 3.4 |
+| 状态 / 数据 | Zustand + TanStack React Query | 5.x |
+| 路由 | React Router | 7 |
+| 图表 | Recharts | 3.9 |
+| 动效 / 3D | GSAP + Three.js（React Three Fiber） | 3.15 / 0.185 |
+| 请求 | Axios | 1.18 |
+| 移动端 | Capacitor | 8（Android） |
+| 代码检查 | oxlint + TypeScript | — |
+
+### 流式处理（可选）
+
+| 组件 | 版本 | 说明 |
+|------|------|------|
+| Kafka | 3.8（bitnami） | 体征事件流，KRaft 单节点 |
+| Flink | 1.19（Java 17） | 实时窗口规则计算，独立作业 `streaming/flink-vital-job` |
+| ClickHouse | 24.8 | 体征 / 预警历史明细与聚合分析 |
+
+### 构建与部署
+
+| 组件 | 说明 |
+|------|------|
+| Maven Wrapper | 免装 Maven，`mvnw` / `mvnw.cmd` |
+| Docker Compose | 基础模式（MySQL + Redis + 应用 + Nginx）与 `streaming` profile |
+| Nginx | 反向代理（`deploy/nginx/nginx.conf`） |
+
+> 前端构建与部署：`npm run build` 生成 `frontend/dist/`；`npm run deploy` 会将构建产物同步到 Spring Boot 的 `src/main/resources/static/`，由后端统一托管，`SpaForwardController` 将前端路由转发回 `index.html`。
 
 ---
 
@@ -220,16 +260,22 @@ Maven Wrapper 正在下载 Maven 和依赖，属正常，耐心等待（取决�
 ## 六、项目结构
 
 ```
-├── src/main/java/com/medical/     # 后端源码（controller/service/mapper/entity）
+├── src/main/java/com/medical/     # 后端源码（controller/service/mapper/entity/realtime/streaming/analytics/assistant）
 ├── src/main/resources/
 │   ├── application.yml             # 应用配置（端口/数据库/Redis/JWT）
 │   ├── db/                         # 自动执行的建表与测试数据 SQL
-│   └── static/                     # 前端页面（登录页 + SPA 主应用 + app.js）
+│   └── static/                     # 前端构建产物（npm run deploy 同步，含 index.html）
+├── frontend/                       # 前端源码（React 19 + TypeScript + Vite）
+│   └── src/pages/                  # 医生/护士/管理员分角色页面
+├── streaming/
+│   ├── flink-vital-job/            # 独立 Flink 实时体征作业
+│   └── clickhouse/init/            # ClickHouse 建表与物化视图 DDL
 ├── sql/                            # 数据库脚本备份
 ├── docs/                           # 需求/设计/数据库等文档
 ├── Redis-8.8.0-Windows-x64-.../    # 内置 Windows 版 Redis
 ├── mvnw / mvnw.cmd / .mvn/         # Maven Wrapper（免装 Maven）
 ├── start.bat / start.sh            # 一键启动脚本
+├── docker-compose.yml              # Docker Compose（基础 + streaming profile）
 └── pom.xml                         # Maven 项目配置
 ```
 
